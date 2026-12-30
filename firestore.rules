@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'mdhussain15203026@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidIconKey(key) {
+      return key in [
+        'terminal', 'git', 'box', 'ship', 'workflow', 'cloud',
+        'repeat', 'layers', 'settings', 'book', 'server', 'shield'
+      ];
+    }
+
+    function isSafeUrl(url) {
+      return url is string
+        && url.size() >= 1
+        && url.size() <= 1000
+        && (url.matches('^https://.*') || url.matches('^/api/uploads/[a-zA-Z0-9_\\-\\.]+$'));
+    }
+
+    function isValidAttachmentList(items) {
+      return items is list
+        && items.size() <= 10
+        && (
+          items.size() == 0
+          || (
+            items[0] is map
+            && items[0].keys().hasAll(['id', 'name', 'url', 'mimeType', 'size', 'kind'])
+            && items[0].keys().hasOnly(['id', 'name', 'url', 'mimeType', 'size', 'kind'])
+            && items[0].id is string && items[0].id.size() >= 1 && items[0].id.size() <= 128
+            && items[0].name is string && items[0].name.size() >= 1 && items[0].name.size() <= 200
+            && isSafeUrl(items[0].url)
+            && items[0].mimeType is string && items[0].mimeType.size() >= 1 && items[0].mimeType.size() <= 100
+            && items[0].size is number && items[0].size >= 0 && items[0].size <= 20971520
+            && items[0].kind in ['image', 'pdf']
+          )
+        );
+    }
+
+    function isValidLessonParent(data) {
+      return exists(/databases/$(database)/documents/sections/$(data.sectionId))
+        && (
+          data.subsectionId == ''
+          || (
+            exists(/databases/$(database)/documents/subsections/$(data.subsectionId))
+            && get(/databases/$(database)/documents/subsections/$(data.subsectionId)).data.sectionId == data.sectionId
+          )
+        );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidSection(data) {
+      return data.keys().hasAll(['title', 'slug', 'description', 'iconKey', 'order', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'slug', 'description', 'iconKey', 'order', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 100 && data.slug.matches('^[a-z0-9\\-]+$')
+        && data.description is string && data.description.size() <= 400
+        && isValidIconKey(data.iconKey)
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.isPublic is bool
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubsection(data) {
+      return data.keys().hasAll(['sectionId', 'title', 'description', 'order', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sectionId', 'title', 'description', 'order', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.sectionId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 400
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.isPublic is bool
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLesson(data) {
+      return data.keys().hasAll(['sectionId', 'subsectionId', 'title', 'description', 'attachments', 'authorName', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sectionId', 'subsectionId', 'title', 'description', 'attachments', 'authorName', 'isPublic', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.sectionId)
+        && data.subsectionId is string && data.subsectionId.size() <= 128 && data.subsectionId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 20000
+        && isValidAttachmentList(data.attachments)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.isPublic is bool
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'provider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'provider', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && (data.photoURL == '' || data.photoURL.matches('^https://.*'))
+        && data.provider in ['google.com', 'password']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Public Learning Content Collections ---
+    match /sections/{sectionId} {
+      allow get: if isValidId(sectionId) && (existing().isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(sectionId)
+        && isValidSection(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(sectionId)
+        && isValidSection(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'slug', 'description', 'iconKey', 'order', 'isPublic', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(sectionId) && isAdmin();
+    }
+
+    match /subsections/{subsectionId} {
+      allow get: if isValidId(subsectionId) && (existing().isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(subsectionId)
+        && isValidSubsection(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && exists(/databases/$(database)/documents/sections/$(incoming().sectionId));
+      allow update: if isSignedIn()
+        && isValidId(subsectionId)
+        && isValidSubsection(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sectionId', 'title', 'description', 'order', 'isPublic', 'updatedAt'])
+        && isAdmin()
+        && exists(/databases/$(database)/documents/sections/$(incoming().sectionId));
+      allow delete: if isSignedIn() && isValidId(subsectionId) && isAdmin();
+    }
+
+    match /lessons/{lessonId} {
+      allow get: if isValidId(lessonId) && (existing().isPublic == true || isAdmin());
+      allow list: if resource.data.isPublic == true || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && isValidLessonParent(incoming());
+      allow update: if isSignedIn()
+        && isValidId(lessonId)
+        && isValidLesson(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sectionId', 'subsectionId', 'title', 'description', 'attachments', 'authorName', 'isPublic', 'updatedAt'])
+        && isAdmin()
+        && isValidLessonParent(incoming());
+      allow delete: if isSignedIn() && isValidId(lessonId) && isAdmin();
+    }
+
+    // --- PII-Isolated User Profiles ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // --- Authorized Admins Directory ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
+    }
+  }
+}
